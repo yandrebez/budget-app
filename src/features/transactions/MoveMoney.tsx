@@ -6,7 +6,7 @@ import { db } from '@/db/db'
 import { ensureTransferCategory } from '@/db/repo'
 import { buildTransfer } from '@/domain/transactions/transfer'
 import { todayISO } from '@/lib/dates'
-import { newId } from '@/lib/id'
+import { newId, nextSeq } from '@/lib/id'
 
 /** Move money between two of your own accounts (e.g. leftover into savings). */
 export function MoveMoney({ open, onClose, accounts, defaultFrom }: { open: boolean; onClose: () => void; accounts: Account[]; defaultFrom: string }) {
@@ -31,7 +31,7 @@ export function MoveMoney({ open, onClose, accounts, defaultFrom }: { open: bool
     try {
       const categoryId = await ensureTransferCategory()
       const rows = buildTransfer({ fromId: source, toId: dest, amount, date, note, categoryId, ids: { out: newId(), in: newId(), transfer: newId() } })
-      await db.transactions.bulkAdd(rows)
+      await db.transactions.bulkAdd(rows.map((r) => ({ ...r, seq: nextSeq() })))
       onClose()
     } catch (e) { setError((e as Error).message) }
   }
