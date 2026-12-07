@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Transaction } from '@/types'
 import { useApp } from '@/app/AppContext'
 import { CycleSwitcher, Empty, Modal, MoneyInput, Page } from '@/components/ui'
@@ -8,6 +8,7 @@ import { db } from '@/db/db'
 import { balancesByAccount } from '@/domain/balances/balances'
 import { isBonusTx, sortBonuses } from '@/domain/budget/bonus'
 import { patternFor } from '@/domain/transactions/categorise'
+import { moveId, placeVisible } from '@/domain/transactions/order'
 import { useLedger } from '@/hooks/useLedger'
 import { newId, nextSeq } from '@/lib/id'
 import { todayISO } from '@/lib/dates'
@@ -30,6 +31,10 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   const [scope, setScope] = useState<'cycle' | 'all'>('cycle')
   const [selected, setSelected] = useState<string>(() => recall() ?? '')
   const [moving, setMoving] = useState(false)
+  // A row being dragged: the date it sits in and the order of that date's visible rows while you drag.
+  const [drag, setDrag] = useState<{ date: string; id: string; ids: string[] } | null>(null)
+  const dragRef = useRef(drag)
+  dragRef.current = drag
 
   // Land on a real account (the first one) rather than a mixed list.
   const accounts = ledger?.accounts
@@ -57,6 +62,41 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   }, [shown])
 
   if (!ledger) return null
+  /** Save a new order for one date: every row of that day gets a fresh logged-order number, top of the list highest. */
+  async function saveOrder(date: string, visibleIds: string[]) {
+    const fullDay = ledger!.txs.filter((t) => t.date === date).map((t) => t.id)
+    const order = placeVisible(fullDay, visibleIds)
+    if (order.join() === fullDay.join()) return
+    const seqs = order.map(() => nextSeq())
+    await db.transaction('rw', db.transactions, async () => {
+      for (let i = 0; i < order.length; i++) await db.transactions.update(order[i], { seq: seqs[order.length - 1 - i] })
+    })
+  }
+  const startDrag = (e: React.PointerEvent, date: string, id: string, ids: string[]) => {
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDrag({ date, id, ids })
+  }
+  const moveDrag = (e: React.PointerEvent) => {
+    const d = dragRef.current
+    if (!d) return
+    if (e.clientY < 70) window.scrollBy(0, -12)
+    else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 12)
+    const rows = [...document.querySelectorAll<HTMLElement>(`[data-day="${d.date}"] [data-tx]`)]
+    const over = rows.find((r) => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY <= b.bottom })
+    if (!over || over.dataset.tx === d.id) return
+    setDrag({ ...d, ids: moveId(d.ids, d.id, d.ids.indexOf(over.dataset.tx!)) })
+  }
+  const endDrag = () => {
+    const d = dragRef.current
+    setDrag(null)
+    if (d) void saveOrder(d.date, d.ids)
+  }
+  const nudge = (e: React.KeyboardEvent, date: string, id: string, ids: string[]) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+    e.preventDefault()
+    void saveOrder(date, moveId(ids, id, ids.indexOf(id) + (e.key === 'ArrowUp' ? -1 : 1)))
+  }
   const { groups, categories } = ledger
   const acct = accounts!.find((a) => a.id === active)
   const periodIn = shown.reduce((s, t) => s + t.moneyIn, 0), periodOut = shown.reduce((s, t) => s + t.moneyOut, 0)
@@ -118,22 +158,34 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
           {scope === 'cycle' && <CycleSwitcher />}
 
           {days.length === 0 ? <Empty>No transactions {scope === 'cycle' ? 'in this period' : 'yet'}.</Empty> : (
-            days.map(([date, list]) => (
+            days.map(([date, saved]) => {
+              // While dragging, show this date in the order being previewed.
+              const list = drag && drag.date === date ? drag.ids.map((id) => saved.find((t) => t.id === id)!) : saved
+              const ids = saved.map((t) => t.id)
+              return (
               <div key={date}>
                 <div className="daydiv">{dayHeading(date, settings.locale)}</div>
-                <div className="card flush">
+                <div className="card flush" data-day={date}>
                   {list.map((t) => (
-                    <button key={t.id} className="item row between" onClick={() => openEdit(t)}>
-                      <span className="grow" style={{ minWidth: 0 }}>
-                        <span className="title" style={{ display: 'block' }}>{t.description || '(no description)'}</span>
-                        <span className="xs muted">{catName.get(t.categoryId ?? '') ?? <span className="warn">Uncategorised</span>}{isBonusTx(t, ledger.bonusIds) && <> · <b>Bonus</b></>}{active === ALL ? ` · ${accName.get(t.accountId) ?? '?'}` : ''}</span>
-                      </span>
-                      <span className={`amount ${t.moneyIn > 0 ? 'good' : ''}`}>{t.moneyIn > 0 ? '+' : '−'}{fmt(t.moneyIn || t.moneyOut)}</span>
-                    </button>
+                    <div key={t.id} data-tx={t.id} className={`item row${drag?.id === t.id ? ' dragging' : ''}`}>
+                      {saved.length > 1 && (
+                        <button className="grip" aria-label="Drag to reorder (or use the up and down arrow keys)" title="Drag to reorder"
+                          onPointerDown={(e) => startDrag(e, date, t.id, ids)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => setDrag(null)}
+                          onKeyDown={(e) => nudge(e, date, t.id, ids)}>☰</button>
+                      )}
+                      <button className="txmain" onClick={() => openEdit(t)}>
+                        <span className="grow" style={{ minWidth: 0 }}>
+                          <span className="title" style={{ display: 'block' }}>{t.description || '(no description)'}</span>
+                          <span className="xs muted">{catName.get(t.categoryId ?? '') ?? <span className="warn">Uncategorised</span>}{isBonusTx(t, ledger.bonusIds) && <> · <b>Bonus</b></>}{active === ALL ? ` · ${accName.get(t.accountId) ?? '?'}` : ''}</span>
+                        </span>
+                        <span className={`amount ${t.moneyIn > 0 ? 'good' : ''}`}>{t.moneyIn > 0 ? '+' : '−'}{fmt(t.moneyIn || t.moneyOut)}</span>
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
-            ))
+              )
+            })
           )}
         </>
       )}
