@@ -17,3 +17,17 @@ describe('byNewest', () => {
     expect(rows.sort(byNewest).map((t) => t.id)).toEqual(['new', 'old'])
   })
 })
+
+import { moveId, placeVisible } from '@/domain/transactions/order'
+
+describe('manual reorder helpers', () => {
+  it('moves an id to a new place', () => {
+    expect(moveId(['a', 'b', 'c', 'd'], 'd', 1)).toEqual(['a', 'd', 'b', 'c'])
+    expect(moveId(['a', 'b', 'c'], 'a', 99)).toEqual(['b', 'c', 'a'])
+    expect(moveId(['a', 'b'], 'zzz', 0)).toEqual(['a', 'b'])
+  })
+  it('keeps hidden rows in their own slots', () => {
+    // Full day: a(visible) h1(hidden) b(visible) c(visible). You drag c to the top of what you can see.
+    expect(placeVisible(['a', 'h1', 'b', 'c'], ['c', 'a', 'b'])).toEqual(['c', 'h1', 'a', 'b'])
+  })
+})
