@@ -7,7 +7,7 @@ import { db } from '@/db/db'
 import { addImported, existingHashes } from '@/db/repo'
 import { categorise, patternFor } from '@/domain/transactions/categorise'
 import { useAccounts, useCategories, useGroups, useRules } from '@/hooks/useBudgetData'
-import { newId } from '@/lib/id'
+import { newId, nextSeq } from '@/lib/id'
 import { detectBank, fingerprints, guessMapping, mapRows, parseCsv, type ParsedCsv } from './parsers/csv'
 import { PdfNoTextError, PdfPasswordError, readStatementPdf } from './parsers/pdf'
 
@@ -99,7 +99,7 @@ export function StatementImport({ go }: { go: (tab: string) => void; embedded?: 
     mapped.txs.forEach((t, i) => {
       if (!fresh[i]) return
       const categoryId = catFor(i) || null
-      rows.push({ id: newId(), date: t.date, accountId, categoryId, description: t.description, moneyIn: t.moneyIn, moneyOut: t.moneyOut, importHash: hashes[i] })
+      rows.push({ id: newId(), date: t.date, accountId, categoryId, description: t.description, moneyIn: t.moneyIn, moneyOut: t.moneyOut, importHash: hashes[i], seq: nextSeq() })
       if (overrides[i] && t.description) newRules.set(patternFor(t.description), overrides[i])
     })
     const added = await addImported(rows)

@@ -4,7 +4,7 @@ import { budgetFor } from '@/domain/budget/budgets'
 import { cycleContaining } from '@/domain/cycles/cycle'
 import { todayISO } from '@/lib/dates'
 import { updateSettings } from '@/db/repo'
-import { newId } from '@/lib/id'
+import { newId, nextSeq } from '@/lib/id'
 import { fingerprints } from './parsers/csv'
 import type { WorkbookPlan } from './parsers/workbook'
 
@@ -109,7 +109,7 @@ export async function applyPlan(plan: WorkbookPlan, { include, mode, openingAcco
         rows.push({
           id: newId(), date: t.date, accountId: accounts.get(k(t.account))!.id,
           categoryId: t.category ? catByName.get(k(t.category))?.id ?? null : null,
-          description: t.description, moneyIn: t.moneyIn, moneyOut: t.moneyOut, importHash: hashes[i],
+          description: t.description, moneyIn: t.moneyIn, moneyOut: t.moneyOut, importHash: hashes[i], seq: nextSeq(),
         })
       })
       await db.transactions.bulkAdd(rows)

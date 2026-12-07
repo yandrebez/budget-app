@@ -51,6 +51,8 @@ export interface Transaction {
    * the account balance, but stays out of the salary budget, Stats and the forecast.
    */
   bonusId?: string
+  /** Order it was logged in (rising number). Lists use it to order rows on the same date; older records have none. */
+  seq?: number
 }
 
 export interface Debt {

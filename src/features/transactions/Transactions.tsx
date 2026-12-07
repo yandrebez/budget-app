@@ -9,7 +9,7 @@ import { balancesByAccount } from '@/domain/balances/balances'
 import { isBonusTx, sortBonuses } from '@/domain/budget/bonus'
 import { patternFor } from '@/domain/transactions/categorise'
 import { useLedger } from '@/hooks/useLedger'
-import { newId } from '@/lib/id'
+import { newId, nextSeq } from '@/lib/id'
 import { todayISO } from '@/lib/dates'
 import { dayHeading } from '@/lib/format'
 
@@ -77,6 +77,7 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
     // Keep everything else on the record (statement fingerprint, transfer link), and set or clear the bonus tag.
     const prev = draft.id ? await db.transactions.get(draft.id) : undefined
     const next: Transaction = { ...(prev ?? {}), ...row }
+    if (next.seq === undefined) next.seq = nextSeq()
     if (draft.bonusId) next.bonusId = draft.bonusId
     else delete next.bonusId
     await db.transactions.put(next)
