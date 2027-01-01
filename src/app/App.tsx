@@ -5,6 +5,7 @@ import { db } from '@/db/db'
 import { ensureSeed } from '@/db/repo'
 import { Dashboard } from '@/features/dashboard/Dashboard'
 import { Transactions } from '@/features/transactions/Transactions'
+import { QuickAdd } from '@/features/transactions/QuickAdd'
 import { Budget } from '@/features/budget/Budget'
 import { Stats } from '@/features/stats/Stats'
 import { More } from '@/features/more/More'
@@ -65,6 +66,7 @@ export function App() {
         <BalanceBar />
         <main>{screens[route]}</main>
       </div>
+      {!['import', 'settings'].includes(route) && <QuickAdd />}
       <nav className="tabs" aria-label="Main">
         {TABS.map((t) => (
           <button key={t.id} aria-current={activeTab === t.id ? 'page' : undefined} onClick={() => go(t.id)}>{t.icon}{t.label}</button>
