@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Transaction } from '@/types'
 import { useApp } from '@/app/AppContext'
-import { CycleSwitcher, Empty, Modal, MoneyInput, Page } from '@/components/ui'
-import { CategorySelect } from '@/components/CategorySelect'
+import { CycleSwitcher, Empty, Page } from '@/components/ui'
 import { MoveMoney } from './MoveMoney'
+import { TransactionEditor, draftFrom, newDraft, type Draft } from './TransactionEditor'
 import { db } from '@/db/db'
 import { balancesByAccount } from '@/domain/balances/balances'
 import { isBonusTx, sortBonuses } from '@/domain/budget/bonus'
-import { patternFor } from '@/domain/transactions/categorise'
+import { duplicateIds } from '@/domain/transactions/duplicates'
 import { moveId, placeVisible } from '@/domain/transactions/order'
 import { useLedger } from '@/hooks/useLedger'
-import { newId, nextSeq } from '@/lib/id'
+import { nextSeq } from '@/lib/id'
+import { parseTypedNumber, toCents } from '@/lib/money'
 import { todayISO } from '@/lib/dates'
 import { dayHeading } from '@/lib/format'
 
-type Draft = { id?: string; date: string; accountId: string; categoryId: string; description: string; kind: 'in' | 'out'; amount: number; bonusId: string }
 const ALL = '__all__'
 const STORE = 'tx-account'
 const KIND_LABEL = { account: 'Account', card: 'Card', savings: 'Savings', cash: 'Cash' } as const
@@ -31,6 +31,10 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   const [scope, setScope] = useState<'cycle' | 'all'>('cycle')
   const [selected, setSelected] = useState<string>(() => recall() ?? '')
   const [moving, setMoving] = useState(false)
+  const [onlyTwins, setOnlyTwins] = useState(false)
+  // Rows just deleted, kept for a few seconds so they can be put back.
+  const [undo, setUndo] = useState<Transaction[] | null>(null)
+  const undoTimer = useRef<number>(0)
   // A row being dragged: the date it sits in and the order of that date's visible rows while you drag.
   const [drag, setDrag] = useState<{ date: string; id: string; ids: string[] } | null>(null)
   const dragRef = useRef(drag)
@@ -48,12 +52,17 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   const pick = (id: string) => { setSelected(id); remember(id) }
 
   const inAccount = useMemo(() => (ledger?.txs ?? []).filter((t) => active === ALL || t.accountId === active), [ledger, active])
+  const twins = useMemo(() => duplicateIds(ledger?.txs ?? []), [ledger])
+  const twinsHere = useMemo(() => inAccount.filter((t) => twins.has(t.id)).length, [inAccount, twins])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
+    // A number in the search box also matches the amount, so "84" finds R84,00.
+    const typed = parseTypedNumber(q)
+    const cents = typed === null ? null : toCents(Math.abs(typed))
     return inAccount.filter((t) =>
-      (scope === 'all' || (t.date >= cycle.start && t.date <= cycle.end)) &&
-      (!q || t.description.toLowerCase().includes(q) || (catName.get(t.categoryId ?? '') ?? '').toLowerCase().includes(q)))
-  }, [inAccount, scope, cycle, query, catName])
+      (onlyTwins ? twins.has(t.id) : scope === 'all' || (t.date >= cycle.start && t.date <= cycle.end)) &&
+      (!q || t.description.toLowerCase().includes(q) || (catName.get(t.categoryId ?? '') ?? '').toLowerCase().includes(q) || (cents !== null && (t.moneyIn === cents || t.moneyOut === cents))))
+  }, [inAccount, scope, cycle, query, catName, onlyTwins, twins])
 
   const days = useMemo(() => {
     const map = new Map<string, Transaction[]>()
@@ -97,35 +106,25 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
     e.preventDefault()
     void saveOrder(date, moveId(ids, id, ids.indexOf(id) + (e.key === 'ArrowUp' ? -1 : 1)))
   }
-  const { groups, categories } = ledger
   const acct = accounts!.find((a) => a.id === active)
   const periodIn = shown.reduce((s, t) => s + t.moneyIn, 0), periodOut = shown.reduce((s, t) => s + t.moneyOut, 0)
   const balance = active === ALL ? [...balances.values()].reduce((s, v) => s + v, 0) : balances.get(active) ?? 0
 
-  const openNew = () => setDraft({ date: todayISO(), accountId: acct?.id ?? accounts![0]?.id ?? '', categoryId: '', description: '', kind: 'out', amount: 0, bonusId: '' })
-  const openEdit = (t: Transaction) => setDraft({
-    id: t.id, date: t.date, accountId: t.accountId, categoryId: t.categoryId ?? '', description: t.description,
-    kind: t.moneyIn > 0 ? 'in' : 'out', amount: t.moneyIn || t.moneyOut, bonusId: t.bonusId && plans.some((p) => p.id === t.bonusId) ? t.bonusId : '',
-  })
+  const openNew = () => setDraft(newDraft(acct?.id ?? accounts![0]?.id ?? ''))
+  const openEdit = (t: Transaction) => setDraft(draftFrom(t, plans.map((p) => p.id)))
 
-  async function save() {
-    if (!draft || !draft.accountId || draft.amount <= 0) return
-    const row: Transaction = {
-      id: draft.id ?? newId(), date: draft.date, accountId: draft.accountId, categoryId: draft.categoryId || null,
-      description: draft.description.trim(), moneyIn: draft.kind === 'in' ? draft.amount : 0, moneyOut: draft.kind === 'out' ? draft.amount : 0,
-    }
-    // Keep everything else on the record (statement fingerprint, transfer link), and set or clear the bonus tag.
-    const prev = draft.id ? await db.transactions.get(draft.id) : undefined
-    const next: Transaction = { ...(prev ?? {}), ...row }
-    if (next.seq === undefined) next.seq = nextSeq()
-    if (draft.bonusId) next.bonusId = draft.bonusId
-    else delete next.bonusId
-    await db.transactions.put(next)
-    if (row.categoryId && row.description) {
-      const pattern = patternFor(row.description)
-      if (pattern && !(await db.rules.where('pattern').equals(pattern).first())) await db.rules.add({ id: newId(), pattern, categoryId: row.categoryId })
-    }
-    setDraft(null)
+  /** After a delete: offer to put the rows back for a few seconds. */
+  const offerUndo = (rows: Transaction[]) => {
+    if (!rows.length) return
+    window.clearTimeout(undoTimer.current)
+    setUndo(rows)
+    undoTimer.current = window.setTimeout(() => setUndo(null), 7000)
+  }
+  const restore = async () => {
+    if (!undo) return
+    window.clearTimeout(undoTimer.current)
+    await db.transactions.bulkPut(undo)
+    setUndo(null)
   }
 
   return (
@@ -150,12 +149,17 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
           </div>
 
           <div className="row wrap" style={{ marginBottom: 8 }}>
-            <input className="grow" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search transactions" />
+            <input className="grow" placeholder="Search name, category or amount" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search transactions" />
             <select style={{ width: 'auto' }} value={scope} onChange={(e) => setScope(e.target.value as 'cycle' | 'all')} aria-label="Range">
               <option value="cycle">This period</option><option value="all">All time</option>
             </select>
           </div>
-          {scope === 'cycle' && <CycleSwitcher />}
+          {twinsHere > 0 && (
+            <div className="chips" style={{ marginBottom: 8 }}>
+              <button className="chip" aria-pressed={onlyTwins} onClick={() => setOnlyTwins((v) => !v)}>Possible duplicates ({twinsHere})</button>
+            </div>
+          )}
+          {scope === 'cycle' && !onlyTwins && <CycleSwitcher />}
 
           {days.length === 0 ? <Empty>No transactions {scope === 'cycle' ? 'in this period' : 'yet'}.</Empty> : (
             days.map(([date, saved]) => {
@@ -190,41 +194,8 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
         </>
       )}
       <MoveMoney open={moving} onClose={() => setMoving(false)} accounts={accounts!} defaultFrom={acct?.id ?? accounts![0]?.id ?? ''} />
-      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft?.id ? 'Edit transaction' : 'New transaction'}>
-        {draft && (
-          <div className="stack">
-            <div className="grid2">
-              <label>Date<input type="date" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} /></label>
-              <label>Type<select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as 'in' | 'out' })}><option value="out">Money out</option><option value="in">Money in</option></select></label>
-            </div>
-            <label>Amount ({settings.currency})<MoneyInput value={draft.amount} onChange={(amount) => setDraft({ ...draft, amount })} /></label>
-            <label>Description<input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
-            <label>Account<select value={draft.accountId} onChange={(e) => setDraft({ ...draft, accountId: e.target.value })}>{accounts!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-            <label>Category<CategorySelect value={draft.categoryId} onChange={(categoryId) => setDraft({ ...draft, categoryId })} groups={groups} categories={categories} /></label>
-            {plans.length > 0 && (
-              <div className="stack" style={{ background: 'var(--bg)', borderRadius: 12, padding: 12 }}>
-                <label className="row" style={{ flexDirection: 'row', color: 'var(--text)', fontSize: '1rem' }}>
-                  <input type="checkbox" checked={!!draft.bonusId} onChange={(e) => setDraft({ ...draft, bonusId: e.target.checked ? plans[0].id : '' })} />
-                  <span>{draft.kind === 'in' ? 'This is bonus money' : 'Paid from bonus'}</span>
-                </label>
-                {draft.bonusId && plans.length > 1 && (
-                  <select aria-label="Which bonus" value={draft.bonusId} onChange={(e) => setDraft({ ...draft, bonusId: e.target.value })}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-                )}
-                <span className="xs muted">{draft.bonusId ? 'Stays out of your salary budget, Stats and forecast, but still moves your account balance.' : 'Turn on to keep it out of your salary budget. It still moves your account balance.'}</span>
-              </div>
-            )}
-            <div className="row between">
-              {draft.id ? <button className="danger" onClick={async () => {
-                const row = await db.transactions.get(draft.id!)
-                if (row?.transferId && confirm('This is one side of a transfer between your accounts. Delete both sides?')) await db.transactions.filter((t) => t.transferId === row.transferId).delete()
-                else await db.transactions.delete(draft.id!)
-                setDraft(null)
-              }}>Delete</button> : <span />}
-              <span className="row"><button onClick={() => setDraft(null)}>Cancel</button><button className="primary" onClick={save} disabled={!draft.accountId || draft.amount <= 0}>Save</button></span>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <TransactionEditor start={draft} onClose={() => setDraft(null)} onDeleted={offerUndo} />
+      {undo && <div className="toast" role="status"><span>{undo.length > 1 ? 'Transfer deleted' : 'Transaction deleted'}</span><button className="link" onClick={restore}>Undo</button></div>}
     </Page>
   )
 }
