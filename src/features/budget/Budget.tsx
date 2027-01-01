@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { GroupKind } from '@/types'
 import { useApp } from '@/app/AppContext'
 import { BudgetRow, GroupBlock, isActive } from '@/components/BudgetViews'
+import { CarryRow } from '@/components/CarryRow'
 import { Chips, CycleSwitcher, Empty, MoneyInput, Page } from '@/components/ui'
 import { db } from '@/db/db'
 import { budgetFor, type BudgetScope } from '@/domain/budget/budgets'
@@ -9,6 +10,7 @@ import { summarise } from '@/domain/budget/summary'
 import { shiftCycle } from '@/domain/cycles/cycle'
 import { setCategoryBudget } from '@/db/repo'
 import { monthLong } from '@/lib/format'
+import { useCarry } from '@/hooks/useCarry'
 import { useLedger } from '@/hooks/useLedger'
 import { Bonus } from './Bonus'
 import { newId } from '@/lib/id'
@@ -18,9 +20,10 @@ const KINDS: { value: GroupKind; label: string }[] = [
   { value: 'savings', label: 'Savings' }, { value: 'transfer', label: 'Transfer (not budgeted)' },
 ]
 
-export function Budget() {
+export function Budget({ go }: { go: (tab: string) => void }) {
   const { fmt, cycle, settings } = useApp()
   const ledger = useLedger()
+  const carry = useCarry()
   const [view, setView] = useState<'monthly' | 'bonus'>('monthly')
   const [editing, setEditing] = useState(false)
   const [scope, setScope] = useState<BudgetScope>('onward')
@@ -69,14 +72,18 @@ export function Budget() {
       {!editing ? (
         s.lines.length === 0
           ? <Empty><p>No categories yet.</p><button className="primary" onClick={() => setEditing(true)}>Add categories</button></Empty>
-          : groups.map((g) => {
-              const lines = s.lines.filter((l) => l.group.id === g.id && isActive(l))
-              return lines.length ? (
-                <GroupBlock key={g.id} name={g.name} kind={g.kind} lines={lines}>
-                  {lines.map((l) => <BudgetRow key={l.category.id} line={l} />)}
-                </GroupBlock>
-              ) : null
-            })
+          : <>
+              {carry && !groups.some((g) => g.kind === 'income' && s.lines.some((l) => l.group.id === g.id && isActive(l))) && <GroupBlock name="Income" kind="income" lines={[]}><CarryRow state={carry} /></GroupBlock>}
+              {groups.map((g) => {
+                const lines = s.lines.filter((l) => l.group.id === g.id && isActive(l))
+                return lines.length ? (
+                  <GroupBlock key={g.id} name={g.name} kind={g.kind} lines={lines}>
+                    {lines.map((l) => <BudgetRow key={l.category.id} line={l} onOpen={() => go(`transactions?category=${l.category.id}`)} />)}
+                    {g.kind === 'income' && carry && <CarryRow state={carry} />}
+                  </GroupBlock>
+                ) : null
+              })}
+            </>
       ) : (
         <>
           <div className="card stack">

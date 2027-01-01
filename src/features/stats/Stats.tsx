@@ -6,7 +6,7 @@ import { RankedBars, type Ranked } from '@/components/charts/RankedBars'
 import { DataTable, Legend, type Series } from '@/components/charts/shared'
 import { Chips, CycleSwitcher, Empty, Page } from '@/components/ui'
 import { assignSlots, breakdown, entityOrder, foldTail, periodStats, seriesByPeriod, UNCATEGORISED, type Metric, type PeriodStats, type Split } from '@/domain/stats/stats'
-import { isBonusTx } from '@/domain/budget/bonus'
+import { isOffBudget } from '@/domain/budget/bonus'
 import { useLedger, type Ledger } from '@/hooks/useLedger'
 import { compactNumber, monthShort } from '@/lib/format'
 
@@ -32,7 +32,7 @@ function normalise(c: Config): Config {
   return n
 }
 
-export function Stats({ back }: { back?: { label: string; onClick: () => void } }) {
+export function Stats({ back, go }: { back?: { label: string; onClick: () => void }; go?: (tab: string) => void }) {
   const ledger = useLedger()
   const [cfg, setCfg] = useState<Config>(() => normalise(load()))
   useEffect(() => { try { localStorage.setItem(STORE, JSON.stringify(cfg)) } catch { /* optional */ } }, [cfg])
@@ -42,17 +42,17 @@ export function Stats({ back }: { back?: { label: string; onClick: () => void } 
     <Page title="Stats" back={back}>
       <Chips label="View" value={cfg.view} onChange={(view) => set({ view })} options={[{ value: 'summary', label: 'Summary' }, { value: 'charts', label: 'Charts' }]} />
       <CycleSwitcher />
-      {ledger && ledger.txs.some((t) => isBonusTx(t, ledger.bonusIds)) && (
+      {ledger && ledger.txs.some((t) => isOffBudget(t, ledger.bonusIds)) && (
         <label className="row small" style={{ flexDirection: 'row', color: 'var(--text)', marginBottom: 10 }}>
           <input type="checkbox" checked={cfg.withBonus} onChange={(e) => set({ withBonus: e.target.checked })} />
-          <span>Include bonus money <span className="muted">(off: your salary side only, like your budget)</span></span>
+          <span>Include bonus and carried-over money <span className="muted">(off: your salary side only, like your budget)</span></span>
         </label>
       )}
       {!ledger ? null : ledger.txs.length === 0
         ? <Empty>Statistics appear once you have transactions.</Empty>
         : (() => {
             const view = cfg.withBonus ? ledger : { ...ledger, txs: ledger.salaryTxs }
-            return cfg.view === 'summary' ? <Summary ledger={view} /> : <Charts ledger={view} cfg={cfg} set={set} />
+            return cfg.view === 'summary' ? <Summary ledger={view} go={go} /> : <Charts ledger={view} cfg={cfg} set={set} go={go} />
           })()}
     </Page>
   )
@@ -77,7 +77,10 @@ function periodLabels(periods: PeriodStats[], locale: string): string[] {
 
 /* ---------------------------------------------------------------- Summary */
 
-function Summary({ ledger }: { ledger: Ledger }) {
+/** Where a tapped bar leads: the transactions of that category (or the uncategorised ones) for the period being viewed. */
+const openCategory = (go: ((tab: string) => void) | undefined) => (go ? (key: string) => go(`transactions?category=${key === UNCATEGORISED ? 'none' : key}`) : undefined)
+
+function Summary({ ledger, go }: { ledger: Ledger; go?: (tab: string) => void }) {
   const { cycle, settings, fmt, fmtWhole } = useApp()
   const label = useLabels(ledger)
   const periods = useMemo(() => periodStats(settings, cycle, 7, ledger), [settings, cycle, ledger])
@@ -109,7 +112,7 @@ function Summary({ ledger }: { ledger: Ledger }) {
 
       <h2>Where it went</h2>
       <div className="card">
-        {ranked.length === 0 ? <p className="muted small" style={{ margin: 0 }}>No spending in this period.</p> : <RankedBars items={ranked} fmt={fmt} />}
+        {ranked.length === 0 ? <p className="muted small" style={{ margin: 0 }}>No spending in this period.</p> : <RankedBars items={ranked} fmt={fmt} onOpen={openCategory(go)} />}
       </div>
 
       <h2>Last 6 periods</h2>
@@ -126,7 +129,7 @@ function Summary({ ledger }: { ledger: Ledger }) {
 
 /* ----------------------------------------------------------------- Charts */
 
-function Charts({ ledger, cfg, set }: { ledger: Ledger; cfg: Config; set: (p: Partial<Config>) => void }) {
+function Charts({ ledger, cfg, set, go }: { ledger: Ledger; cfg: Config; set: (p: Partial<Config>) => void; go?: (tab: string) => void }) {
   const { cycle, settings, fmt } = useApp()
   const label = useLabels(ledger)
   const timeChart = cfg.chart !== 'ranked'
@@ -205,7 +208,7 @@ function Charts({ ledger, cfg, set }: { ledger: Ledger; cfg: Config; set: (p: Pa
           <DataTable columns={tableCols} rows={tableRows} />
         ) : (
           <>
-            {cfg.chart === 'ranked' && <RankedBars items={model.ranked} fmt={fmt} />}
+            {cfg.chart === 'ranked' && <RankedBars items={model.ranked} fmt={fmt} onOpen={cfg.split === 'category' ? openCategory(go) : undefined} />}
             {cfg.chart === 'line' && <LineChart labels={labels} series={model.series} fmt={fmt} axisFmt={axisFmt} />}
             {(cfg.chart === 'columns' || cfg.chart === 'stacked') && <ColumnChart labels={labels} series={model.series} fmt={fmt} axisFmt={axisFmt} />}
             {timeChart && model.series.length > 1 && <Legend items={model.series.map((s) => ({ label: s.label, color: s.color }))} />}

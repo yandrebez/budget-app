@@ -6,7 +6,7 @@ import { MoveMoney } from './MoveMoney'
 import { TransactionEditor, draftFrom, newDraft, type Draft } from './TransactionEditor'
 import { db } from '@/db/db'
 import { balancesByAccount } from '@/domain/balances/balances'
-import { isBonusTx, sortBonuses } from '@/domain/budget/bonus'
+import { isBonusTx, isOffBudget, sortBonuses } from '@/domain/budget/bonus'
 import { duplicateIds } from '@/domain/transactions/duplicates'
 import { moveId, placeVisible } from '@/domain/transactions/order'
 import { useLedger } from '@/hooks/useLedger'
@@ -21,6 +21,8 @@ const KIND_LABEL = { account: 'Account', card: 'Card', savings: 'Savings', cash:
 
 const remember = (v: string) => { try { localStorage.setItem(STORE, v) } catch { /* optional */ } }
 const recall = () => { try { return localStorage.getItem(STORE) } catch { return null } }
+/** A category picked on another screen arrives in the address: #transactions?category=<id>, or "none" for uncategorised. */
+const readCategory = (): string | null => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('category')
 
 export function Transactions({ go }: { go: (tab: string) => void }) {
   const { cycle, fmt, settings } = useApp()
@@ -32,6 +34,12 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   const [selected, setSelected] = useState<string>(() => recall() ?? '')
   const [moving, setMoving] = useState(false)
   const [onlyTwins, setOnlyTwins] = useState(false)
+  const [catFilter, setCatFilter] = useState<string | null>(readCategory)
+  useEffect(() => {
+    const on = () => setCatFilter(readCategory())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
   // Rows just deleted, kept for a few seconds so they can be put back.
   const [undo, setUndo] = useState<Transaction[] | null>(null)
   const undoTimer = useRef<number>(0)
@@ -42,8 +50,10 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
 
   // Land on a real account (the first one) rather than a mixed list.
   const accounts = ledger?.accounts
-  const active = accounts && accounts.length ? (selected === ALL || accounts.some((a) => a.id === selected) ? selected : accounts[0].id) : ''
-  useEffect(() => { if (active && active !== selected) setSelected(active) }, [active, selected])
+  const base = accounts && accounts.length ? (selected === ALL || accounts.some((a) => a.id === selected) ? selected : accounts[0].id) : ''
+  useEffect(() => { if (base && base !== selected) setSelected(base) }, [base, selected])
+  // Looking at one category shows it across every account, without changing the account tab you normally use.
+  const active = catFilter && accounts && accounts.length > 1 ? ALL : base
 
   const catName = useMemo(() => new Map((ledger?.categories ?? []).map((c) => [c.id, c.name])), [ledger])
   const accName = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a.name])), [accounts])
@@ -61,8 +71,9 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
     const cents = typed === null ? null : toCents(Math.abs(typed))
     return inAccount.filter((t) =>
       (onlyTwins ? twins.has(t.id) : scope === 'all' || (t.date >= cycle.start && t.date <= cycle.end)) &&
+      (!catFilter || (catFilter === 'none' ? !t.categoryId : t.categoryId === catFilter)) &&
       (!q || t.description.toLowerCase().includes(q) || (catName.get(t.categoryId ?? '') ?? '').toLowerCase().includes(q) || (cents !== null && (t.moneyIn === cents || t.moneyOut === cents))))
-  }, [inAccount, scope, cycle, query, catName, onlyTwins, twins])
+  }, [inAccount, scope, cycle, query, catName, onlyTwins, twins, catFilter])
 
   const days = useMemo(() => {
     const map = new Map<string, Transaction[]>()
@@ -108,6 +119,8 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
   }
   const acct = accounts!.find((a) => a.id === active)
   const periodIn = shown.reduce((s, t) => s + t.moneyIn, 0), periodOut = shown.reduce((s, t) => s + t.moneyOut, 0)
+  const offTotal = catFilter ? shown.filter((t) => isOffBudget(t, ledger.bonusIds)).reduce((s, t) => s + t.moneyOut - t.moneyIn, 0) : 0
+  const budgetTotal = catFilter ? shown.filter((t) => !isOffBudget(t, ledger.bonusIds)).reduce((s, t) => s + t.moneyOut - t.moneyIn, 0) : 0
   const balance = active === ALL ? [...balances.values()].reduce((s, v) => s + v, 0) : balances.get(active) ?? 0
 
   const openNew = () => setDraft(newDraft(acct?.id ?? accounts![0]?.id ?? ''))
@@ -149,11 +162,21 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
           </div>
 
           <div className="row wrap" style={{ marginBottom: 8 }}>
-            <input className="grow" placeholder="Search name, category or amount" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search transactions" />
+            <input className="grow" placeholder="Search name or amount" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search transactions" />
             <select style={{ width: 'auto' }} value={scope} onChange={(e) => setScope(e.target.value as 'cycle' | 'all')} aria-label="Range">
               <option value="cycle">This period</option><option value="all">All time</option>
             </select>
           </div>
+          {catFilter && (
+            <div className="stack" style={{ marginBottom: 8 }}>
+              <div className="chips">
+                <button className="chip" aria-pressed onClick={() => { window.location.hash = 'transactions' }} aria-label="Show all categories again">
+                  {catFilter === 'none' ? 'Uncategorised' : catName.get(catFilter) ?? 'Category'} ✕
+                </button>
+              </div>
+              {offTotal !== 0 && <span className="xs muted">{fmt(Math.abs(budgetTotal))} counts in your budget. {fmt(Math.abs(offTotal))} was paid from bonus or carried-over money and is labelled below; it doesn't count in the budget.</span>}
+            </div>
+          )}
           {twinsHere > 0 && (
             <div className="chips" style={{ marginBottom: 8 }}>
               <button className="chip" aria-pressed={onlyTwins} onClick={() => setOnlyTwins((v) => !v)}>Possible duplicates ({twinsHere})</button>
@@ -180,7 +203,7 @@ export function Transactions({ go }: { go: (tab: string) => void }) {
                       <button className="txmain" onClick={() => openEdit(t)}>
                         <span className="grow" style={{ minWidth: 0 }}>
                           <span className="title" style={{ display: 'block' }}>{t.description || '(no description)'}</span>
-                          <span className="xs muted">{catName.get(t.categoryId ?? '') ?? <span className="warn">Uncategorised</span>}{isBonusTx(t, ledger.bonusIds) && <> · <b>Bonus</b></>}{active === ALL ? ` · ${accName.get(t.accountId) ?? '?'}` : ''}</span>
+                          <span className="xs muted">{catName.get(t.categoryId ?? '') ?? <span className="warn">Uncategorised</span>}{isBonusTx(t, ledger.bonusIds) && <> · <b>Bonus</b></>}{t.carry && <> · <b>Carry-over</b></>}{active === ALL ? ` · ${accName.get(t.accountId) ?? '?'}` : ''}</span>
                         </span>
                         <span className={`amount ${t.moneyIn > 0 ? 'good' : ''}`}>{t.moneyIn > 0 ? '+' : '−'}{fmt(t.moneyIn || t.moneyOut)}</span>
                       </button>

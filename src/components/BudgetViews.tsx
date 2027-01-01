@@ -3,7 +3,7 @@ import { useApp } from '@/app/AppContext'
 import { Progress } from './ui'
 
 /** One category: what is left, how much of the budget is used, and a thin bar. */
-export function BudgetRow({ line, children }: { line: CategoryLine; children?: React.ReactNode }) {
+export function BudgetRow({ line, children, onOpen }: { line: CategoryLine; children?: React.ReactNode; onOpen?: () => void }) {
   const { fmt } = useApp()
   const income = line.group.kind === 'income'
   const { budget, actual, left, over } = line
@@ -19,7 +19,8 @@ export function BudgetRow({ line, children }: { line: CategoryLine; children?: R
     ? (budget > 0 ? `of ${fmt(budget)} planned` : 'unplanned income')
     : budget > 0 ? `${fmt(actual)} of ${fmt(budget)} used` : actual > 0 ? 'no budget set' : 'no budget set'
   return (
-    <div className="item" style={{ cursor: 'default' }}>
+    <div className="item" style={{ cursor: onOpen ? 'pointer' : 'default' }}
+      {...(onOpen ? { role: 'button', tabIndex: 0, 'aria-label': `${line.category.name}: show transactions`, onClick: onOpen, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } } } : {})}>
       <div className="row between"><span className="title">{line.category.name}</span>{headline}</div>
       <div className="row between xs muted" style={{ marginTop: 2 }}><span>{detail}</span>{budget > 0 && !income && <span className="num">{Math.round(fraction * 100)}%</span>}</div>
       {(budget > 0 || actual > 0) && <Progress fraction={fraction} over={over} calm={income || fraction >= 1} />}

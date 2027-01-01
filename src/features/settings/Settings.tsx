@@ -3,7 +3,8 @@ import type { AccountKind, BackupFile, WeekendRule } from '@/types'
 import { useApp } from '@/app/AppContext'
 import { MoneyInput, Page } from '@/components/ui'
 import { db } from '@/db/db'
-import { exportBackup, importBackup, updateSettings, wipeAll } from '@/db/repo'
+import { importBackup, updateSettings, wipeAll } from '@/db/repo'
+import { backupNow } from './backup'
 import { southAfricanHolidays } from '@/domain/cycles/holidays'
 import { openingToMatch, balancesByAccount } from '@/domain/balances/balances'
 import { useAccounts, useTransactions } from '@/hooks/useBudgetData'
@@ -39,15 +40,6 @@ export function Settings({ back }: { back?: { label: string; onClick: () => void
   const fileRef = useRef<HTMLInputElement>(null)
   if (!accounts || !txs) return null
   const balances = balancesByAccount(accounts, txs, todayISO())
-
-  async function download() {
-    const blob = new Blob([JSON.stringify(await exportBackup(), null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `budget-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
 
   async function restore(file: File) {
     try {
@@ -125,9 +117,9 @@ export function Settings({ back }: { back?: { label: string; onClick: () => void
 
       <h2>Your data</h2>
       <div className="card stack">
-        <p className="small muted" style={{ margin: 0 }}>Everything is stored only on this device. Download a backup regularly.</p>
+        <p className="small muted" style={{ margin: 0 }}>Everything is stored only on this device. Back up regularly, ideally to Files or iCloud. {settings.lastBackup ? `Last backup: ${new Date(settings.lastBackup).toLocaleString(settings.locale)}.` : 'No backup made yet.'}</p>
         <div className="row wrap">
-          <button onClick={download}>Download backup</button>
+          <button className="primary" onClick={async () => { const r = await backupNow(); if (r === 'shared') alert('Backup saved.') }}>Back up now</button>
           <button onClick={() => fileRef.current?.click()}>Restore backup</button>
           <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) restore(f); e.target.value = '' }} />
           <button className="danger" onClick={async () => { if (confirm('Delete ALL data and start over? This cannot be undone.')) await wipeAll() }}>Erase everything</button>

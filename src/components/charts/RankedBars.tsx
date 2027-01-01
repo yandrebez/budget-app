@@ -6,7 +6,7 @@ export interface Ranked { key: string; label: string; value: number; color: stri
 const ROW = 36, BAR = 14
 
 /** Part-to-whole as ranked horizontal bars: largest first, value at the tip. */
-export function RankedBars({ items, fmt }: { items: Ranked[]; fmt: (cents: number) => string }) {
+export function RankedBars({ items, fmt, onOpen }: { items: Ranked[]; fmt: (cents: number) => string; onOpen?: (key: string) => void }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
   const total = items.reduce((s, i) => s + Math.max(0, i.value), 0)
@@ -30,7 +30,11 @@ export function RankedBars({ items, fmt }: { items: Ranked[]; fmt: (cents: numbe
                 </text>
                 <rect
                   x={0} y={i * ROW} width={width} height={ROW} fill="transparent" tabIndex={0}
-                  aria-label={`${it.label}: ${fmt(it.value)}`}
+                  {...(onOpen && it.key !== '__other__' ? {
+                    role: 'button', style: { cursor: 'pointer' }, onClick: () => onOpen(it.key),
+                    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(it.key) } },
+                  } : {})}
+                  aria-label={`${it.label}: ${fmt(it.value)}${onOpen && it.key !== '__other__' ? '. Show transactions' : ''}`}
                   onPointerEnter={() => setActive(i)} onPointerLeave={() => setActive(null)} onFocus={() => setActive(i)} onBlur={() => setActive(null)}
                 />
               </g>

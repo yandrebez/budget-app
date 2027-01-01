@@ -83,6 +83,18 @@ export async function setCategoryBudget(id: string, periodKey: string, cents: nu
   })
 }
 
+/** Sets (or, with null, clears) the carried-over amount typed in for one period. */
+export async function setCarryOver(periodKey: string, cents: number | null): Promise<void> {
+  await db.transaction('rw', db.settings, async () => {
+    const s = await db.settings.get('main')
+    if (!s) return
+    const next = { ...(s.carryOvers ?? {}) }
+    if (cents === null) delete next[periodKey]
+    else next[periodKey] = cents
+    await db.settings.update('main', { carryOvers: next })
+  })
+}
+
 /** Changes the bonus plans in one safe step (read, change, write), so quick edits never overwrite each other. */
 export async function updateBonuses(change: (current: BonusPlan[]) => BonusPlan[]): Promise<void> {
   await db.transaction('rw', db.settings, async () => {

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useApp } from '@/app/AppContext'
 import { balancesByAccount, isSpendingAccount, periodFlow, totalBalance } from '@/domain/balances/balances'
-import { bonusMoney, isBonusTx } from '@/domain/budget/bonus'
+import { bonusMoney, isBonusTx, isOffBudget } from '@/domain/budget/bonus'
 import { todayISO } from '@/lib/dates'
 import { monthLong } from '@/lib/format'
 import { useLedger } from '@/hooks/useLedger'
@@ -23,7 +23,7 @@ export function BalanceBar() {
     return {
       balances, spending, savings: ledger.accounts.filter((a) => !isSpendingAccount(a)),
       overall: totalBalance(spendingBalances),
-      flow: periodFlow(spending, ledger.txs, cycle.start, cycle.end, ledger.transferIds, (t) => isBonusTx(t, ledger.bonusIds)),
+      flow: periodFlow(spending, ledger.txs, cycle.start, cycle.end, ledger.transferIds, (t) => isOffBudget(t, ledger.bonusIds)),
       bonus: bonusMoney(ledger.txs.filter((t) => spending.some((a) => a.id === t.accountId)), ledger.bonusIds),
       hasBonus: ledger.txs.some((t) => isBonusTx(t, ledger.bonusIds)),
     }

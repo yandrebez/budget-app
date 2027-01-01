@@ -31,7 +31,7 @@ const SUB = ['forecast', 'debt', 'savings', 'import', 'settings']
 const ROUTES = [...TABS.map((t) => t.id), ...SUB]
 
 const fromHash = () => {
-  const h = window.location.hash.slice(1)
+  const h = window.location.hash.slice(1).split('?')[0]
   return ROUTES.includes(h) ? h : 'dashboard'
 }
 
@@ -39,6 +39,8 @@ export function App() {
   const settings = useLiveQuery(() => db.settings.get('main'), [])
   const [route, setRoute] = useState(fromHash)
   useEffect(() => { void ensureSeed() }, [])
+  // Ask the browser not to clear this app's data when the phone is short of space (it may refuse; that's fine).
+  useEffect(() => { void navigator.storage?.persist?.().catch(() => undefined) }, [])
   useEffect(() => {
     const on = () => setRoute(fromHash())
     window.addEventListener('hashchange', on)
@@ -56,7 +58,7 @@ export function App() {
 
   const back = { label: 'More', onClick: () => go('more') }
   const screens: Record<string, ReactElement> = {
-    dashboard: <Dashboard go={go} />, transactions: <Transactions go={go} />, budget: <Budget />, stats: <Stats />, more: <More go={go} />,
+    dashboard: <Dashboard go={go} />, transactions: <Transactions go={go} />, budget: <Budget go={go} />, stats: <Stats go={go} />, more: <More go={go} />,
     forecast: <Forecast back={back} go={go} />, debt: <Debt back={back} />, savings: <Savings back={back} />, import: <Import go={go} back={back} />, settings: <Settings back={back} />,
   }
   const activeTab = SUB.includes(route) ? 'more' : route
