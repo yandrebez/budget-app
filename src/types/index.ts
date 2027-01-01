@@ -53,6 +53,11 @@ export interface Transaction {
   bonusId?: string
   /** Order it was logged in (rising number). Lists use it to order rows on the same date; older records have none. */
   seq?: number
+  /**
+   * Paid from money carried over from before this period. It still moves the account balance, but stays out of the
+   * salary budget, Stats and the forecast, and is counted against the period's carried-over amount instead.
+   */
+  carry?: boolean
 }
 
 export interface Debt {
@@ -128,6 +133,10 @@ export interface Settings {
   onboarded: boolean
   /** Bonus plans. Optional, so existing data needs no change. */
   bonuses?: BonusPlan[]
+  /** Carried-over amount you typed in for a period (key YYYY-MM), replacing the automatic one. Optional. */
+  carryOvers?: Record<string, number>
+  /** When the last backup was handed over (ISO date-time). Optional, used for the reminder. */
+  lastBackup?: string
 }
 
 export interface BackupFile {

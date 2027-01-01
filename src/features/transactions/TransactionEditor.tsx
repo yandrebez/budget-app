@@ -13,13 +13,13 @@ import { useLedger } from '@/hooks/useLedger'
 import { formatDate, todayISO } from '@/lib/dates'
 import { newId, nextSeq } from '@/lib/id'
 
-export type Draft = { id?: string; date: string; accountId: string; categoryId: string; description: string; kind: 'in' | 'out'; amount: number; bonusId: string }
+export type Draft = { id?: string; date: string; accountId: string; categoryId: string; description: string; kind: 'in' | 'out'; amount: number; bonusId: string; carry: boolean }
 
-export const newDraft = (accountId: string): Draft => ({ date: todayISO(), accountId, categoryId: '', description: '', kind: 'out', amount: 0, bonusId: '' })
+export const newDraft = (accountId: string): Draft => ({ date: todayISO(), accountId, categoryId: '', description: '', kind: 'out', amount: 0, bonusId: '', carry: false })
 
 export const draftFrom = (t: Transaction, validBonusIds: string[]): Draft => ({
   id: t.id, date: t.date, accountId: t.accountId, categoryId: t.categoryId ?? '', description: t.description,
-  kind: t.moneyIn > 0 ? 'in' : 'out', amount: t.moneyIn || t.moneyOut, bonusId: t.bonusId && validBonusIds.includes(t.bonusId) ? t.bonusId : '',
+  kind: t.moneyIn > 0 ? 'in' : 'out', amount: t.moneyIn || t.moneyOut, bonusId: t.bonusId && validBonusIds.includes(t.bonusId) ? t.bonusId : '', carry: !!t.carry,
 })
 
 const LAST = 'tx-last-account'
@@ -83,6 +83,8 @@ export function TransactionEditor({ start, onClose, onDeleted }: {
     if (next.seq === undefined) next.seq = nextSeq()
     if (draft.bonusId) next.bonusId = draft.bonusId
     else delete next.bonusId
+    if (draft.carry && draft.kind === 'out') next.carry = true
+    else delete next.carry
     await db.transactions.put(next)
     if (row.categoryId && row.description) {
       const pattern = patternFor(row.description)
@@ -134,13 +136,22 @@ export function TransactionEditor({ start, onClose, onDeleted }: {
           {plans.length > 0 && (
             <div className="stack" style={{ background: 'var(--bg)', borderRadius: 12, padding: 12 }}>
               <label className="row" style={{ flexDirection: 'row', color: 'var(--text)', fontSize: '1rem' }}>
-                <input type="checkbox" checked={!!draft.bonusId} onChange={(e) => set({ bonusId: e.target.checked ? plans[0].id : '' })} />
+                <input type="checkbox" checked={!!draft.bonusId} onChange={(e) => set({ bonusId: e.target.checked ? plans[0].id : '', ...(e.target.checked ? { carry: false } : {}) })} />
                 <span>{draft.kind === 'in' ? 'This is bonus money' : 'Paid from bonus'}</span>
               </label>
               {draft.bonusId && plans.length > 1 && (
                 <select aria-label="Which bonus" value={draft.bonusId} onChange={(e) => set({ bonusId: e.target.value })}>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               )}
               <span className="xs muted">{draft.bonusId ? 'Stays out of your salary budget, Stats and forecast, but still moves your account balance.' : 'Turn on to keep it out of your salary budget. It still moves your account balance.'}</span>
+            </div>
+          )}
+          {draft.kind === 'out' && (
+            <div className="stack" style={{ background: 'var(--bg)', borderRadius: 12, padding: 12 }}>
+              <label className="row" style={{ flexDirection: 'row', color: 'var(--text)', fontSize: '1rem' }}>
+                <input type="checkbox" checked={draft.carry} onChange={(e) => set({ carry: e.target.checked, ...(e.target.checked ? { bonusId: '' } : {}) })} />
+                <span>Paid from carried-over money</span>
+              </label>
+              <span className="xs muted">{draft.carry ? 'Counts against your Carried over amount. Stays out of your salary budget, Stats and forecast, but still moves your account balance.' : 'Turn on when you spend money that was left over from last period, so it doesn\'t use up this period\'s budget.'}</span>
             </div>
           )}
           {dupOf && (

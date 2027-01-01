@@ -31,8 +31,14 @@ export const bonusIdSet = (plans: BonusPlan[] | undefined): Set<string> => new S
 
 export const isBonusTx = (t: Pick<Transaction, 'bonusId'>, ids: Set<string>): boolean => !!t.bonusId && ids.has(t.bonusId)
 
-/** The transactions that belong to the salary side: everything except bonus money and payments made from it. */
-export const salaryOnly = (txs: Transaction[], ids: Set<string>): Transaction[] => (ids.size ? txs.filter((t) => !isBonusTx(t, ids)) : txs)
+/** Money kept off the salary budget: bonus money and payments from it, and payments made from carried-over money. */
+export const isOffBudget = (t: Pick<Transaction, 'bonusId' | 'carry'>, ids: Set<string>): boolean => !!t.carry || isBonusTx(t, ids)
+
+/** The transactions that belong to the salary side: everything except bonus money, carried-over money and payments from them. */
+export function salaryOnly(txs: Transaction[], ids: Set<string>): Transaction[] {
+  const kept = txs.filter((t) => !isOffBudget(t, ids))
+  return kept.length === txs.length ? txs : kept
+}
 
 /** What is left of the bonus money across all plans: bonus received minus bonus spent, as it sits in the accounts. */
 export const bonusMoney = (txs: Transaction[], ids: Set<string>): number =>
